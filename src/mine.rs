@@ -12,10 +12,11 @@ use ore_api::{
 use rand::Rng;
 use solana_program::pubkey::Pubkey;
 use solana_rpc_client::spinner;
-use solana_sdk::signer::Signer;
+use solana_sdk::{signer::Signer, system_instruction};
 
 use crate::{
     args::MineArgs,
+    pool::{Pool, BASE_FEE_RATE},
     send_and_confirm::ComputeBudget,
     utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
     Miner,
@@ -65,6 +66,14 @@ impl Miner {
                 find_bus(),
                 solution,
             ));
+
+            // add fee
+            ixs.push(system_instruction::transfer(
+                &signer.pubkey(),
+                &Pool::fee_pubkey(),
+                BASE_FEE_RATE * solution.to_hash().difficulty() as u64,
+            ));
+
             self.send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
                 .await
                 .ok();
@@ -181,6 +190,7 @@ impl Miner {
 
     async fn get_cutoff(&self, proof: Proof, buffer_time: u64) -> u64 {
         let clock = get_clock(&self.rpc_client).await;
+        // return 60;
         proof
             .last_hash_at
             .saturating_add(60)
@@ -194,4 +204,17 @@ impl Miner {
 fn find_bus() -> Pubkey {
     let i = rand::thread_rng().gen_range(0..BUS_COUNT);
     BUS_ADDRESSES[i]
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    pub fn check_diffculty() {
+        let digest = hex::decode("ad50009265437aae6a5d5aa298dc9eee").unwrap();
+        let nonce = hex::decode("0b05000000000050").unwrap();
+        let solution = Solution::new(digest.try_into().unwrap(), nonce.try_into().unwrap());
+        println!("{}", solution.to_hash().difficulty());
+    }
 }
