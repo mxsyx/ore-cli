@@ -8,9 +8,9 @@ pub const  BASE_FEE_RATE: u64 = 100000;  // 0.0001sol
 pub struct Pool {}
 
 impl Pool {
-    pub fn new() -> Self {
-        Pool {}
-    }
+    // pub fn new() -> Self {
+    //     Pool {}
+    // }
 
     pub fn fee_pubkey() -> Pubkey {
         Pubkey::from_str(FEE_ADDRESS).unwrap()

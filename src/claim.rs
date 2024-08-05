@@ -1,21 +1,25 @@
 use std::str::FromStr;
 
-use colored::*;
+// use colored::*;
 use ore_api::consts::MINT_ADDRESS;
 use solana_program::pubkey::Pubkey;
-use solana_sdk::signature::Signer;
-use spl_token::amount_to_ui_amount;
+use solana_sdk::signature::{Signature, Signer};
+// use spl_token::amount_to_ui_amount;
 
 use crate::{
     args::ClaimArgs,
     cu_limits::CU_LIMIT_CLAIM,
     send_and_confirm::ComputeBudget,
-    utils::{amount_f64_to_u64, ask_confirm, get_proof_with_authority},
+    utils::{
+        amount_f64_to_u64,
+        // ask_confirm,
+        get_proof_with_authority,
+    },
     Miner,
 };
 
 impl Miner {
-    pub async fn claim(&self, args: ClaimArgs) {
+    pub async fn claim(&self, args: ClaimArgs) -> (u64, Option<Signature>) {
         let signer = self.signer();
         let pubkey = signer.pubkey();
         let proof = get_proof_with_authority(&self.rpc_client, pubkey).await;
@@ -56,25 +60,30 @@ impl Miner {
         };
 
         // Confirm user wants to claim
-        if !ask_confirm(
-            format!(
-                "\nYou are about to claim {}.\n\nAre you sure you want to continue? [Y/n]",
-                format!(
-                    "{} ORE",
-                    amount_to_ui_amount(amount, ore_api::consts::TOKEN_DECIMALS)
-                )
-                .bold(),
-            )
-            .as_str(),
-        ) {
-            return;
-        }
+        // if !ask_confirm(
+        //     format!(
+        //         "\nYou are about to claim {}.\n\nAre you sure you want to continue? [Y/n]",
+        //         format!(
+        //             "{} ORE",
+        //             amount_to_ui_amount(amount, ore_api::consts::TOKEN_DECIMALS)
+        //         )
+        //         .bold(),
+        //     )
+        //     .as_str(),
+        // ) {
+        //     return;
+        // }
+
+        println!("\nStake balance: {} ORE", amount);
 
         // Send and confirm
         ixs.push(ore_api::instruction::claim(pubkey, beneficiary, amount));
-        self.send_and_confirm(&ixs, ComputeBudget::Fixed(CU_LIMIT_CLAIM), false)
+        let signature = self
+            .send_and_confirm(&ixs, ComputeBudget::Fixed(CU_LIMIT_CLAIM), false)
             .await
             .ok();
+
+        (amount, signature)
     }
 
     async fn initialize_ata(&self) -> Pubkey {

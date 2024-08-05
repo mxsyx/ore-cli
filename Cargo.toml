@@ -44,6 +44,12 @@ spl-associated-token-account = { version = "^2.3", features = [
 ] }
 tokio = "1.35.1"
 hex = "0.4.3"
+serde_json = "1.0.122"
+serde = "1.0.204"
+sled = "0.34.7"
+reqwest = { version = "0.12", features = ["json"] }
+async-trait = "0.1.81"
+ezsockets = { version = "0.6.3", features = ["tungstenite"] }
 
 # [patch.crates-io]
 # drillx = { path = "../drillx/drillx" }

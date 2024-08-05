@@ -1,13 +1,14 @@
 use std::{sync::Arc, time::Instant};
 
+use serde_json::json;
 use solana_rpc_client::spinner;
 
-use crate::{args::BenchmarkArgs, Miner};
+use crate::{args::BenchmarkArgs, daemon::{Session, SendTrait}, Miner};
 
 const TEST_DURATION: i64 = 30;
 
 impl Miner {
-    pub async fn benchmark(&self, args: BenchmarkArgs) {
+    pub async fn benchmark(&self, args: BenchmarkArgs, ws: Option<Arc<Session>>) {
         // Check num threads
         self.check_num_cores(args.threads);
 
@@ -58,5 +59,13 @@ impl Miner {
             "Hashpower: {} H/sec",
             total_nonces.saturating_div(TEST_DURATION as u64),
         ));
+
+        if let Some(ws) = ws {
+            ws.send("benchmark", json!({
+                "time": TEST_DURATION,
+                "totalNonces": total_nonces,
+                "hashpower": total_nonces.saturating_div(TEST_DURATION as u64),
+            }));
+        }
     }
 }

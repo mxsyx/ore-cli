@@ -10,20 +10,17 @@ use ore_api::{
     state::{Config, Proof},
 };
 use rand::Rng;
+use serde_json::json;
 use solana_program::pubkey::Pubkey;
 use solana_rpc_client::spinner;
 use solana_sdk::{signer::Signer, system_instruction};
 
 use crate::{
-    args::MineArgs,
-    pool::{Pool, BASE_FEE_RATE},
-    send_and_confirm::ComputeBudget,
-    utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
-    Miner,
+    args::MineArgs, daemon::{SendTrait, Session}, pool::{Pool, BASE_FEE_RATE}, send_and_confirm::ComputeBudget, utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey}, Miner
 };
 
 impl Miner {
-    pub async fn mine(&self, args: MineArgs) {
+    pub async fn mine(&self, args: MineArgs, ws: Option<Arc<Session>>) {
         // Register, if needed.
         let signer = self.signer();
         self.open().await;
@@ -43,6 +40,13 @@ impl Miner {
             // Calc cutoff time
             let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
 
+            // Push new task event
+            if let Some(ws) = ws.clone() {
+                ws.send("new_task", json!({
+                    "cutoffTime": cutoff_time,
+                }));
+            }
+
             // Run drillx
             let config = get_config(&self.rpc_client).await;
             let solution = Self::find_hash_par(
@@ -50,8 +54,8 @@ impl Miner {
                 cutoff_time,
                 args.threads,
                 config.min_difficulty as u32,
-            )
-            .await;
+            );
+            let difficulty = solution.to_hash().difficulty();
 
             // Submit most difficult hash
             let mut compute_budget = 500_000;
@@ -67,20 +71,31 @@ impl Miner {
                 solution,
             ));
 
-            // add fee
+            // Add fee
             ixs.push(system_instruction::transfer(
                 &signer.pubkey(),
                 &Pool::fee_pubkey(),
-                BASE_FEE_RATE * solution.to_hash().difficulty() as u64,
+                BASE_FEE_RATE * difficulty as u64,
             ));
 
-            self.send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
+            let signature = self
+                .send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
                 .await
                 .ok();
+
+            // Write and push mine record
+            if let Some(signature) = signature {
+                let reward = self.reward(difficulty).await;
+                let value = self.records.insert(signature, reward, difficulty);
+
+                if let Some(ws) = ws.clone() {
+                    ws.send("task_completed", value);
+                }
+            }
         }
     }
 
-    async fn find_hash_par(
+     fn find_hash_par(
         proof: Proof,
         cutoff_time: u64,
         threads: u64,
@@ -204,17 +219,4 @@ impl Miner {
 fn find_bus() -> Pubkey {
     let i = rand::thread_rng().gen_range(0..BUS_COUNT);
     BUS_ADDRESSES[i]
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    pub fn check_diffculty() {
-        let digest = hex::decode("ad50009265437aae6a5d5aa298dc9eee").unwrap();
-        let nonce = hex::decode("0b05000000000050").unwrap();
-        let solution = Solution::new(digest.try_into().unwrap(), nonce.try_into().unwrap());
-        println!("{}", solution.to_hash().difficulty());
-    }
 }

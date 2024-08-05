@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use solana_program::pubkey::Pubkey;
-use solana_sdk::signature::Signer;
+use solana_sdk::signature::{Signature, Signer};
 
 use crate::{
     args::StakeArgs, cu_limits::CU_LIMIT_CLAIM, send_and_confirm::ComputeBudget,
@@ -9,7 +9,7 @@ use crate::{
 };
 
 impl Miner {
-    pub async fn stake(&self, args: StakeArgs) {
+    pub async fn stake(&self, args: StakeArgs) -> (u64, Option<Signature>){
         // Get signer
         let signer = self.signer();
         let sender = match args.sender {
@@ -23,7 +23,7 @@ impl Miner {
         // Get token account
         let Ok(Some(token_account)) = self.rpc_client.get_token_account(&sender).await else {
             println!("Failed to fetch token account");
-            return;
+            return (0, None);
         };
 
         // Parse amount
@@ -36,8 +36,10 @@ impl Miner {
 
         // Send tx
         let ix = ore_api::instruction::stake(signer.pubkey(), sender, amount);
-        self.send_and_confirm(&[ix], ComputeBudget::Fixed(CU_LIMIT_CLAIM), false)
+        let signature =self.send_and_confirm(&[ix], ComputeBudget::Fixed(CU_LIMIT_CLAIM), false)
             .await
             .ok();
+
+        (amount, signature)
     }
 }

@@ -113,3 +113,22 @@ pub struct UpgradeArgs {
     )]
     pub amount: Option<f64>,
 }
+
+#[derive(Parser, Debug)]
+pub struct DaemonArgs {
+    #[arg(
+        long,
+        value_name = "HODT",
+        help = "The host to listen on. Defaults to 0.0.0.0.",
+        default_value = "0.0.0.0"
+    )]
+    pub host: String,
+
+    #[arg(
+        long,
+        value_name = "PORT",
+        help = "The port to listen on. Defaults to 60001.",
+        default_value = "60001"
+    )]
+    pub port: u16,
+}

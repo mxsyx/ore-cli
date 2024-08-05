@@ -10,14 +10,14 @@ use crate::{
 };
 
 impl Miner {
-    pub async fn balance(&self, args: BalanceArgs) {
+    pub async fn balance(&self, args: BalanceArgs) -> (String, String) {
         let signer = self.signer();
         let address = if let Some(address) = args.address {
             if let Ok(address) = Pubkey::from_str(&address) {
                 address
             } else {
                 println!("Invalid address: {:?}", address);
-                return;
+                return ("0".to_string(), "0".to_string());
             }
         } else {
             signer.pubkey()
@@ -40,6 +40,8 @@ impl Miner {
             "Balance: {} ORE\nStake: {} ORE",
             token_balance,
             amount_u64_to_string(proof.balance)
-        )
+        );
+
+        (token_balance, amount_u64_to_string(proof.balance))
     }
 }

@@ -18,7 +18,7 @@ use solana_sdk::{
 };
 use solana_transaction_status::{TransactionConfirmationStatus, UiTransactionEncoding};
 
-use crate::Miner;
+use crate::{priority_fee::get_priority_fee, Miner};
 
 const MIN_SOL_BALANCE: f64 = 0.005;
 
@@ -70,7 +70,7 @@ impl Miner {
             }
         }
         final_ixs.push(ComputeBudgetInstruction::set_compute_unit_price(
-            self.priority_fee,
+            get_priority_fee(&self.priority_fee).await,
         ));
         final_ixs.extend_from_slice(ixs);
 

@@ -6,21 +6,28 @@ mod claim;
 mod close;
 mod config;
 mod cu_limits;
+mod daemon;
 #[cfg(feature = "admin")]
 mod initialize;
 mod mine;
 mod open;
+mod pool;
+mod priority_fee;
+mod records;
 mod rewards;
 mod send_and_confirm;
 mod stake;
+mod test;
 mod upgrade;
 mod utils;
-mod pool;
 
 use std::sync::Arc;
 
 use args::*;
 use clap::{command, Parser, Subcommand};
+use daemon::run_daemon;
+use priority_fee::{PriorityFee, PriorityFeeLevel};
+use records::Records;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{
     commitment_config::CommitmentConfig,
@@ -29,8 +36,10 @@ use solana_sdk::{
 
 struct Miner {
     pub keypair_filepath: Option<String>,
-    pub priority_fee: u64,
+    pub priority_fee: PriorityFee,
     pub rpc_client: Arc<RpcClient>,
+    pub records: Records,
+    pub rt: tokio::runtime::Runtime,
 }
 
 #[derive(Subcommand, Debug)]
@@ -68,6 +77,9 @@ enum Commands {
     #[cfg(feature = "admin")]
     #[command(about = "Initialize the program")]
     Initialize(InitializeArgs),
+
+    #[command(about = "Run program in daemon mode")]
+    Daemon(DaemonArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -101,18 +113,53 @@ struct Args {
     #[arg(
         long,
         value_name = "MICROLAMPORTS",
-        help = "Number of microlamports to pay as priority fee per transaction",
-        default_value = "0",
+        help = "Number of max microlamports to pay as priority fee per transaction, defaults to 1000000",
+        default_value = "1000000",
         global = true
     )]
-    priority_fee: u64,
+    max_priority_fee: u64,
+
+    #[arg(
+        long,
+        value_name = "RATE",
+        help = "Number of priority fee rate to use",
+        default_value = "1",
+        global = true
+    )]
+    priority_fee_ratio: f64,
+
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        help = "Number of priority fee rate to use, [low, medium, high]",
+        default_value = "high",
+        global = true
+    )]
+    priority_fee_level: PriorityFeeLevel,
+
+    #[arg(
+        long,
+        value_name = "DAEMON_URL",
+        help = "URL of the daemon to connect to",
+        global = true
+    )]
+    daemon_url: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let rt_mine = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
     let args = Args::parse();
 
     // Load the config file from custom path, the default path, or use default config values
@@ -134,59 +181,75 @@ async fn main() {
 
     let miner = Arc::new(Miner::new(
         Arc::new(rpc_client),
-        args.priority_fee,
+        PriorityFee {
+            max: args.max_priority_fee,
+            ratio: args.priority_fee_ratio,
+            level: args.priority_fee_level,
+        },
         Some(default_keypair),
+        rt_mine,
     ));
 
-    // Execute user command.
-    match args.command {
-        Commands::Balance(args) => {
-            miner.balance(args).await;
+    // Fix tokio drop runtime panic
+    let miner = Arc::clone(&miner);
+
+    rt.block_on(async {
+        // Execute user command.
+        match args.command {
+            Commands::Balance(args) => {
+                miner.balance(args).await;
+            }
+            Commands::Benchmark(args) => {
+                miner.benchmark(args, None).await;
+            }
+            Commands::Busses(_) => {
+                miner.busses().await;
+            }
+            Commands::Claim(args) => {
+                miner.claim(args).await;
+            }
+            Commands::Close(_) => {
+                miner.close().await;
+            }
+            Commands::Config(_) => {
+                miner.config().await;
+            }
+            Commands::Mine(args) => {
+                miner.mine(args, None).await;
+            }
+            Commands::Rewards(_) => {
+                miner.rewards().await;
+            }
+            Commands::Stake(args) => {
+                miner.stake(args).await;
+            }
+            Commands::Upgrade(args) => {
+                miner.upgrade(args).await;
+            }
+            #[cfg(feature = "admin")]
+            Commands::Initialize(_) => {
+                miner.initialize().await;
+            }
+            Commands::Daemon(args) => {
+                run_daemon(args, miner).await;
+            }
         }
-        Commands::Benchmark(args) => {
-            miner.benchmark(args).await;
-        }
-        Commands::Busses(_) => {
-            miner.busses().await;
-        }
-        Commands::Claim(args) => {
-            miner.claim(args).await;
-        }
-        Commands::Close(_) => {
-            miner.close().await;
-        }
-        Commands::Config(_) => {
-            miner.config().await;
-        }
-        Commands::Mine(args) => {
-            miner.mine(args).await;
-        }
-        Commands::Rewards(_) => {
-            miner.rewards().await;
-        }
-        Commands::Stake(args) => {
-            miner.stake(args).await;
-        }
-        Commands::Upgrade(args) => {
-            miner.upgrade(args).await;
-        }
-        #[cfg(feature = "admin")]
-        Commands::Initialize(_) => {
-            miner.initialize().await;
-        }
-    }
+    });
 }
 
 impl Miner {
     pub fn new(
         rpc_client: Arc<RpcClient>,
-        priority_fee: u64,
+        priority_fee: PriorityFee,
         keypair_filepath: Option<String>,
+        rt: tokio::runtime::Runtime,
     ) -> Self {
         Self {
             rpc_client,
             keypair_filepath,
             priority_fee,
+            records: Records::new(),
+            rt,
         }
     }
 
