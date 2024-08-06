@@ -73,7 +73,8 @@ pub struct MineArgs {
         short,
         value_name = "SECONDS",
         help = "The number seconds before the deadline to stop mining and start submitting",
-        default_value = "5"
+        // default_value = "5"
+        default_value = "60"
     )]
     pub buffer_time: u64,
 }

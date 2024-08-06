@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
-use crate::priority_fee::{get_latest_priority_fee};
+use crate::priority_fee::get_latest_priority_fee;
 use crate::Miner;
 
 type SessionID = u16;
@@ -335,10 +335,6 @@ impl ezsockets::SessionExt for ControlSession {
             }
             "network" => {
                 handle_network(self).await;
-            }
-            "disconnect" => {
-                println!("Disconnected: {}", self.id);
-                self.ws.close(None).unwrap();
             }
             _ => {}
         }

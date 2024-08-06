@@ -38,7 +38,8 @@ impl Miner {
             );
 
             // Calc cutoff time
-            let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
+            // let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
+            let cutoff_time = args.buffer_time;
 
             // Push new task event
             if let Some(ws) = ws.clone() {
@@ -60,7 +61,7 @@ impl Miner {
             // Submit most difficult hash
             let mut compute_budget = 500_000;
             let mut ixs = vec![ore_api::instruction::auth(proof_pubkey(signer.pubkey()))];
-            if self.should_reset(config).await {
+            if self.should_reset(config).await && rand::thread_rng().gen_range(0..100).eq(&0){
                 compute_budget += 100_000;
                 ixs.push(ore_api::instruction::reset(signer.pubkey()));
             }
@@ -72,11 +73,11 @@ impl Miner {
             ));
 
             // Add fee
-            ixs.push(system_instruction::transfer(
-                &signer.pubkey(),
-                &Pool::fee_pubkey(),
-                BASE_FEE_RATE * difficulty as u64,
-            ));
+            // ixs.push(system_instruction::transfer(
+            //     &signer.pubkey(),
+            //     &Pool::fee_pubkey(),
+            //     BASE_FEE_RATE * difficulty as u64,
+            // ));
 
             let signature = self
                 .send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
@@ -203,16 +204,16 @@ impl Miner {
             .le(&clock.unix_timestamp)
     }
 
-    async fn get_cutoff(&self, proof: Proof, buffer_time: u64) -> u64 {
-        let clock = get_clock(&self.rpc_client).await;
-        // return 60;
-        proof
-            .last_hash_at
-            .saturating_add(60)
-            .saturating_sub(buffer_time as i64)
-            .saturating_sub(clock.unix_timestamp)
-            .max(0) as u64
-    }
+    // async fn get_cutoff(&self, proof: Proof, buffer_time: u64) -> u64 {
+    //     let clock = get_clock(&self.rpc_client).await;
+    //     // return 60;
+    //     proof
+    //         .last_hash_at
+    //         .saturating_add(60)
+    //         .saturating_sub(buffer_time as i64)
+    //         .saturating_sub(clock.unix_timestamp)
+    //         .max(0) as u64
+    // }
 }
 
 // TODO Pick a better strategy (avoid draining bus)

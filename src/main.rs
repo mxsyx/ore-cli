@@ -121,7 +121,7 @@ struct Args {
 
     #[arg(
         long,
-        value_name = "RATE",
+        value_name = "RATIO",
         help = "Number of priority fee rate to use",
         default_value = "1",
         global = true
