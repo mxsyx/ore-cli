@@ -73,10 +73,25 @@ pub struct MineArgs {
         short,
         value_name = "SECONDS",
         help = "The number seconds before the deadline to stop mining and start submitting",
-        // default_value = "5"
-        default_value = "60"
+        default_value = "5"
     )]
     pub buffer_time: u64,
+
+    #[arg(
+        long,
+        short,
+        value_name = "NONCE",
+        help = "The number seconds before the deadline to stop mining and start submitting",
+    )]
+    pub nonce_start: Option<u64>,
+
+    #[arg(
+        long,
+        short,
+        value_name = "NONCE",
+        help = "The number seconds before the deadline to stop mining and start submitting",
+    )]
+    pub nonce_end: Option<u64>,
 }
 
 #[derive(Parser, Debug)]
@@ -132,4 +147,31 @@ pub struct DaemonArgs {
         default_value = "60001"
     )]
     pub port: u16,
+
+    #[arg(
+        long,
+        help = "Run as pool",
+        default_value = "false"
+    )]
+    pub pool: bool,
 }
+
+#[derive(Parser, Debug)]
+pub struct PoolArgs {
+    #[arg(
+        long,
+        value_name = "HODT",
+        help = "The host to listen on. Defaults to 0.0.0.0.",
+        default_value = "0.0.0.0"
+    )]
+    pub host: String,
+
+    #[arg(
+        long,
+        value_name = "PORT",
+        help = "The port to listen on. Defaults to 60001.",
+        default_value = "60001"
+    )]
+    pub port: u16,
+}
+

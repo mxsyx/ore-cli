@@ -12,6 +12,7 @@ use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_program::{pubkey::Pubkey, sysvar};
 use solana_sdk::clock::Clock;
 use spl_associated_token_account::get_associated_token_address;
+use url::form_urlencoded;
 
 pub async fn _get_treasury(client: &RpcClient) -> Treasury {
     let data = client
@@ -87,4 +88,14 @@ pub fn proof_pubkey(authority: Pubkey) -> Pubkey {
 #[cached]
 pub fn treasury_tokens_pubkey() -> Pubkey {
     get_associated_token_address(&TREASURY_ADDRESS, &MINT_ADDRESS)
+}
+
+pub fn get_url_param(query: &str, key: &str) -> Option<String> {
+    let kvs = form_urlencoded::parse(query.as_bytes());
+    for (k, v) in kvs {
+        if k == key {
+            return Some(v.to_string());
+        }
+    }
+    None
 }

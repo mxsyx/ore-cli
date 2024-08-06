@@ -51,6 +51,9 @@ sled = "0.34.7"
 reqwest = { version = "0.12", features = ["json"] }
 async-trait = "0.1.81"
 ezsockets = { version = "0.6.3", features = ["tungstenite"] }
+tracing-subscriber = "0.3.18"
+tracing = "0.1.40"
+url = "2.5.2"
 
 # [patch.crates-io]
 # drillx = { path = "../drillx/drillx" }

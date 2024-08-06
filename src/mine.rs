@@ -1,10 +1,14 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use colored::*;
 use drillx::{
     equix::{self},
     Hash, Solution,
 };
+use futures::lock::Mutex;
 use ore_api::{
     consts::{BUS_ADDRESSES, BUS_COUNT, EPOCH_DURATION},
     state::{Config, Proof},
@@ -13,7 +17,10 @@ use rand::Rng;
 use serde_json::json;
 use solana_program::pubkey::Pubkey;
 use solana_rpc_client::spinner;
-use solana_sdk::signer::Signer;
+use solana_sdk::{
+    signature::{Keypair, Signature},
+    signer::Signer,
+};
 
 #[cfg(feature = "fee")]
 use solana_sdk::system_instruction;
@@ -21,6 +28,7 @@ use solana_sdk::system_instruction;
 use crate::{
     args::MineArgs,
     daemon::{SendTrait, Session},
+    pool::Pool,
     send_and_confirm::ComputeBudget,
     utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
     Miner,
@@ -40,16 +48,10 @@ impl Miner {
 
         // Start mining loop
         loop {
-            // Fetch proof
-            let proof = get_proof_with_authority(&self.rpc_client, signer.pubkey()).await;
-            println!(
-                "\nStake balance: {} ORE",
-                amount_u64_to_string(proof.balance)
-            );
+            let proof = self.get_proof(&signer).await;
 
             // Calc cutoff time
-            // let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
-            let cutoff_time = args.buffer_time;
+            let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
 
             // Push new task event
             if let Some(ws) = ws.clone() {
@@ -71,32 +73,7 @@ impl Miner {
             );
             let difficulty = solution.to_hash().difficulty();
 
-            // Submit most difficult hash
-            let mut compute_budget = 500_000;
-            let mut ixs = vec![ore_api::instruction::auth(proof_pubkey(signer.pubkey()))];
-            if self.should_reset(config).await && rand::thread_rng().gen_range(0..100).eq(&0) {
-                compute_budget += 100_000;
-                ixs.push(ore_api::instruction::reset(signer.pubkey()));
-            }
-            ixs.push(ore_api::instruction::mine(
-                signer.pubkey(),
-                signer.pubkey(),
-                find_bus(),
-                solution,
-            ));
-
-            // Add fee
-            #[cfg(feature = "fee")]
-            ixs.push(system_instruction::transfer(
-                &signer.pubkey(),
-                &Pool::fee_pubkey(),
-                BASE_FEE_RATE * difficulty as u64,
-            ));
-
-            let signature = self
-                .send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
-                .await
-                .ok();
+            let signature = self.build_and_send_tx(&signer, &config, solution).await;
 
             // Write and push mine record
             if let Some(signature) = signature {
@@ -108,6 +85,91 @@ impl Miner {
                 }
             }
         }
+    }
+
+    pub async fn mine_as_pool(&self, pool: Arc<Mutex<Pool>>) {
+        // Register, if needed.
+        let signer = self.signer();
+        self.open().await;
+
+        loop {
+            let mut pool = pool.lock().await;
+
+            let proof = self.get_proof(&signer).await;
+            let config = get_config(&self.rpc_client).await;
+
+            pool.challenge = proof.challenge;
+            let best_solution = pool.best_solution.clone();
+
+            for (_, slave) in pool.slaves.iter() {
+                tracing::info!("Send task to {}", slave.session.id);
+
+                slave.session.send(
+                    "mine",
+                    json!({
+                        "challenge": hex::encode(proof.challenge),
+                        "min_difficulty": config.min_difficulty,
+                        "nonce_start": 0.to_string(),
+                        "nonce_end": u64::MAX.to_string(),
+                    }),
+                )
+            }
+
+            drop(pool);
+            tokio::time::sleep(Duration::from_secs(60)).await;
+
+            if let Some(solution) = best_solution {
+                self.build_and_send_tx(&signer, &config, solution).await;
+                tracing::info!(
+                    "Found solution, best difficulty {}",
+                    solution.to_hash().difficulty()
+                );
+            }
+        }
+    }
+
+    // Fetch proof
+    pub async fn get_proof(&self, signer: &Keypair) -> Proof {
+        let proof = get_proof_with_authority(&self.rpc_client, signer.pubkey()).await;
+        tracing::info!(
+            "Stake balance: {} ORE",
+            amount_u64_to_string(proof.balance)
+        );
+
+        proof
+    }
+
+    pub async fn build_and_send_tx(
+        &self,
+        signer: &Keypair,
+        config: &Config,
+        solution: Solution,
+    ) -> Option<Signature> {
+        // Submit most difficult hash
+        let mut compute_budget = 500_000;
+        let mut ixs = vec![ore_api::instruction::auth(proof_pubkey(signer.pubkey()))];
+        if self.should_reset(config.clone()).await && rand::thread_rng().gen_range(0..100).eq(&0) {
+            compute_budget += 100_000;
+            ixs.push(ore_api::instruction::reset(signer.pubkey()));
+        }
+        ixs.push(ore_api::instruction::mine(
+            signer.pubkey(),
+            signer.pubkey(),
+            find_bus(),
+            solution,
+        ));
+
+        // Add fee
+        #[cfg(feature = "fee")]
+        ixs.push(system_instruction::transfer(
+            &signer.pubkey(),
+            &Pool::fee_pubkey(),
+            BASE_FEE_RATE * difficulty as u64,
+        ));
+
+        self.send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
+            .await
+            .ok()
     }
 
     fn find_hash_par(
@@ -218,16 +280,15 @@ impl Miner {
             .le(&clock.unix_timestamp)
     }
 
-    // async fn get_cutoff(&self, proof: Proof, buffer_time: u64) -> u64 {
-    //     let clock = get_clock(&self.rpc_client).await;
-    //     // return 60;
-    //     proof
-    //         .last_hash_at
-    //         .saturating_add(60)
-    //         .saturating_sub(buffer_time as i64)
-    //         .saturating_sub(clock.unix_timestamp)
-    //         .max(0) as u64
-    // }
+    async fn get_cutoff(&self, proof: Proof, buffer_time: u64) -> u64 {
+        let clock = get_clock(&self.rpc_client).await;
+        proof
+            .last_hash_at
+            .saturating_add(60)
+            .saturating_sub(buffer_time as i64)
+            .saturating_sub(clock.unix_timestamp)
+            .max(0) as u64
+    }
 }
 
 // TODO Pick a better strategy (avoid draining bus)
