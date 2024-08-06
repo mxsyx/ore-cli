@@ -3,13 +3,18 @@ use drillx::Solution;
 use ezsockets::Error;
 use futures::lock::Mutex;
 use serde::Deserialize;
-use std::{collections::HashMap, str::FromStr, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
+#[cfg(feature = "fee")]
 use solana_sdk::pubkey::Pubkey;
+#[cfg(feature = "fee")]
+use std::str::FromStr;
 
 use crate::daemon::{Message, SendTrait, Session, SessionID};
 
+#[cfg(feature = "fee")]
 const FEE_ADDRESS: &str = "5VmXzXogQtarFas8Cnkbr11C3GQkxPei9QYx4WnyoEqC";
+#[cfg(feature = "fee")]
 pub const BASE_FEE_RATE: u64 = 100000; // 0.0001sol
 
 pub struct SlaveSession {
@@ -65,8 +70,7 @@ impl ezsockets::SessionExt for SlaveSession {
                             "error",
                             format!(
                                 "Your difficulty {} is small than current best difficulty {}",
-                                difficulty,
-                                pool.best_difficulty
+                                difficulty, pool.best_difficulty
                             ),
                         )
                     } else {
@@ -130,6 +134,7 @@ impl Pool {
         );
     }
 
+    #[cfg(feature = "fee")]
     pub fn fee_pubkey() -> Pubkey {
         Pubkey::from_str(FEE_ADDRESS).unwrap()
     }
