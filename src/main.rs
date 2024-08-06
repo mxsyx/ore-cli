@@ -11,13 +11,13 @@ mod daemon;
 mod initialize;
 mod mine;
 mod open;
+#[cfg(feature = "fee")]
 mod pool;
 mod priority_fee;
 mod records;
 mod rewards;
 mod send_and_confirm;
 mod stake;
-mod test;
 mod upgrade;
 mod utils;
 

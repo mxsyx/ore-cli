@@ -13,11 +13,21 @@ use rand::Rng;
 use serde_json::json;
 use solana_program::pubkey::Pubkey;
 use solana_rpc_client::spinner;
-use solana_sdk::{signer::Signer, system_instruction};
+use solana_sdk::signer::Signer;
+
+#[cfg(feature = "fee")]
+use solana_sdk::system_instruction;
 
 use crate::{
-    args::MineArgs, daemon::{SendTrait, Session}, pool::{Pool, BASE_FEE_RATE}, send_and_confirm::ComputeBudget, utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey}, Miner
+    args::MineArgs,
+    daemon::{SendTrait, Session},
+    send_and_confirm::ComputeBudget,
+    utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
+    Miner,
 };
+
+#[cfg(feature = "fee")]
+use crate::pool::{Pool, BASE_FEE_RATE};
 
 impl Miner {
     pub async fn mine(&self, args: MineArgs, ws: Option<Arc<Session>>) {
@@ -43,9 +53,12 @@ impl Miner {
 
             // Push new task event
             if let Some(ws) = ws.clone() {
-                ws.send("new_task", json!({
-                    "cutoffTime": cutoff_time,
-                }));
+                ws.send(
+                    "new_task",
+                    json!({
+                        "cutoffTime": cutoff_time,
+                    }),
+                );
             }
 
             // Run drillx
@@ -61,7 +74,7 @@ impl Miner {
             // Submit most difficult hash
             let mut compute_budget = 500_000;
             let mut ixs = vec![ore_api::instruction::auth(proof_pubkey(signer.pubkey()))];
-            if self.should_reset(config).await && rand::thread_rng().gen_range(0..100).eq(&0){
+            if self.should_reset(config).await && rand::thread_rng().gen_range(0..100).eq(&0) {
                 compute_budget += 100_000;
                 ixs.push(ore_api::instruction::reset(signer.pubkey()));
             }
@@ -73,11 +86,12 @@ impl Miner {
             ));
 
             // Add fee
-            // ixs.push(system_instruction::transfer(
-            //     &signer.pubkey(),
-            //     &Pool::fee_pubkey(),
-            //     BASE_FEE_RATE * difficulty as u64,
-            // ));
+            #[cfg(feature = "fee")]
+            ixs.push(system_instruction::transfer(
+                &signer.pubkey(),
+                &Pool::fee_pubkey(),
+                BASE_FEE_RATE * difficulty as u64,
+            ));
 
             let signature = self
                 .send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
@@ -96,7 +110,7 @@ impl Miner {
         }
     }
 
-     fn find_hash_par(
+    fn find_hash_par(
         proof: Proof,
         cutoff_time: u64,
         threads: u64,
