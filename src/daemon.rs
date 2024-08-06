@@ -17,6 +17,7 @@ pub type Session = ezsockets::Session<SessionID, ()>;
 #[derive(Deserialize)]
 struct MinePayload {
     threads: Option<u64>,
+    #[serde(rename = "bufferTime")]
     buffer_time: Option<u64>,
 }
 
@@ -58,7 +59,7 @@ fn handle_mine(control_session: &ControlSession, message: Message) -> Result<Joi
             .mine(
                 crate::MineArgs {
                     threads: payload.threads.unwrap_or(1),
-                    buffer_time: payload.buffer_time.unwrap_or(0),
+                    buffer_time: payload.buffer_time.unwrap_or(60),
                 },
                 Some(ws),
             )
