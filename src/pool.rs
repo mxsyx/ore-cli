@@ -19,6 +19,7 @@ pub const BASE_FEE_RATE: u64 = 100000; // 0.0001sol
 
 pub struct SlaveSession {
     pub id: SessionID,
+    pub addr: String,
     pub ws: Arc<Session>,
     pub pool: Arc<Mutex<Pool>>,
 }
@@ -43,9 +44,6 @@ impl ezsockets::SessionExt for SlaveSession {
         let message = serde_json::from_str::<Message>(&text)?;
 
         match message.event.as_str() {
-            "ping" => {
-                self.ws.send("pong", "");
-            }
             "submit" => {
                 let mut pool = self.pool.lock().await;
 
@@ -76,7 +74,7 @@ impl ezsockets::SessionExt for SlaveSession {
                     } else {
                         pool.best_solution = Some(solution);
                         pool.best_difficulty = difficulty;
-                        self.ws.send("ok", "");
+                        self.ws.send("submit_ok", "");
                     }
                 }
             }
@@ -120,11 +118,11 @@ impl Pool {
         }
     }
 
-    pub fn add_slave(&mut self, session: Session, threads: u64) {
-        tracing::info!("Add slave {}", session.id);
+    pub fn add_slave(&mut self, addr: String, session: Session, threads: u64) {
+        tracing::info!("Add slave {}", session.id.address.to_string());
 
         self.slaves.insert(
-            "1".to_string(),
+            addr,
             Slave {
                 session: Arc::new(session),
                 threads,
@@ -132,6 +130,12 @@ impl Pool {
                 nonce: 0,
             },
         );
+    }
+
+    pub fn remove_slave(&mut self, addr: String) {
+        tracing::info!("Remove slave {}", addr);
+
+        self.slaves.remove(&addr);
     }
 
     #[cfg(feature = "fee")]

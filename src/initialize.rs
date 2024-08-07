@@ -20,6 +20,6 @@ impl Miner {
             blockhash,
         );
         let res = self.rpc_client.send_and_confirm_transaction(&tx).await;
-        println!("{:?}", res);
+        tracing::info!("{:?}", res);
     }
 }

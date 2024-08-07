@@ -18,7 +18,7 @@ impl Miner {
         let amount_f64 = match args.amount {
             Some(f64) => f64,
             None => {
-                println!(
+                tracing::info!(
                     "Defaulting to max amount of v1 Ore token in wallet: {}",
                     sender_balance
                 );
@@ -45,7 +45,7 @@ impl Miner {
         {
             Ok(_sig) => {}
             Err(err) => {
-                println!("error: {}", err);
+                tracing::info!("error: {}", err);
             }
         }
     }
@@ -98,7 +98,7 @@ impl Miner {
 
         // Check if ata already exists or init
         if let Err(_err) = client.get_token_account(&token_account_pubkey).await {
-            println!("Initializing v2 token account...");
+            tracing::info!("Initializing v2 token account...");
             let ix = spl_associated_token_account::instruction::create_associated_token_account(
                 &signer.pubkey(),
                 &signer.pubkey(),

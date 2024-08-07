@@ -4,6 +4,7 @@ use ezsockets::{CloseFrame, Error, Request, Server, Socket};
 use futures::lock::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -13,7 +14,27 @@ use crate::priority_fee::get_latest_priority_fee;
 use crate::utils::get_url_param;
 use crate::Miner;
 
-pub type SessionID = u16;
+#[derive(Clone, Copy, Debug)]
+pub enum SessionOrigin {
+    Admin,
+    Slave,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SessionID {
+    pub origin: SessionOrigin,
+    pub address: SocketAddr,
+}
+
+impl fmt::Display for SessionID {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.origin {
+            SessionOrigin::Admin => write!(f, "Admin"),
+            SessionOrigin::Slave => write!(f, "Slave"),
+        }
+    }
+}
+
 pub type Session = ezsockets::Session<SessionID, ()>;
 
 #[derive(Deserialize)]
@@ -48,10 +69,7 @@ struct BenchmarkPayload {
     threads: Option<u64>,
 }
 
-fn handle_mine(
-    control_session: &ControlSession,
-    message: Message,
-) -> Result<JoinHandle<()>, Error> {
+fn handle_mine(control_session: &AdminSession, message: Message) -> Result<JoinHandle<()>, Error> {
     let miner = Arc::clone(&control_session.miner);
     let ws = Arc::clone(&control_session.ws);
 
@@ -74,7 +92,7 @@ fn handle_mine(
     }))
 }
 
-async fn handle_balance(control_session: &ControlSession) {
+async fn handle_balance(control_session: &AdminSession) {
     let (token_balance, proof_balance) = control_session
         .miner
         .balance(crate::BalanceArgs { address: None })
@@ -85,7 +103,7 @@ async fn handle_balance(control_session: &ControlSession) {
     );
 }
 
-async fn handle_claim(control_session: &ControlSession, message: Message) -> Result<(), Error> {
+async fn handle_claim(control_session: &AdminSession, message: Message) -> Result<(), Error> {
     let payload = serde_json::from_value::<ClaimPayload>(message.payload)?;
 
     let (amount, signature) = control_session
@@ -107,7 +125,7 @@ async fn handle_claim(control_session: &ControlSession, message: Message) -> Res
     Ok(())
 }
 
-async fn handle_stake(control_session: &ControlSession, message: Message) -> Result<(), Error> {
+async fn handle_stake(control_session: &AdminSession, message: Message) -> Result<(), Error> {
     let payload = serde_json::from_value::<StakePayload>(message.payload)?;
 
     let (amount, signature) = control_session
@@ -129,22 +147,22 @@ async fn handle_stake(control_session: &ControlSession, message: Message) -> Res
     Ok(())
 }
 
-async fn handle_config(control_session: &ControlSession) {
+async fn handle_config(control_session: &AdminSession) {
     let config = control_session.miner.config().await;
     control_session.ws.send("config", config);
 }
 
-async fn handle_busses(control_session: &ControlSession) {
+async fn handle_busses(control_session: &AdminSession) {
     let busses = control_session.miner.busses().await;
     control_session.ws.send("busses", busses);
 }
 
-async fn handle_rewards(control_session: &ControlSession) {
+async fn handle_rewards(control_session: &AdminSession) {
     let rewards = control_session.miner.rewards().await;
     control_session.ws.send("rewards", rewards);
 }
 
-async fn handle_records(control_session: &ControlSession, message: Message) -> Result<(), Error> {
+async fn handle_records(control_session: &AdminSession, message: Message) -> Result<(), Error> {
     let payload = serde_json::from_value::<RecordsPayload>(message.payload)?;
 
     let (records, count) = control_session.miner.records.find(
@@ -161,7 +179,7 @@ async fn handle_records(control_session: &ControlSession, message: Message) -> R
     Ok(())
 }
 
-async fn handle_account(control_session: &ControlSession) {
+async fn handle_account(control_session: &AdminSession) {
     let (proof_address, token_balance, proof_balance) = control_session.miner.account().await;
     control_session.ws.send(
         "account",
@@ -170,7 +188,7 @@ async fn handle_account(control_session: &ControlSession) {
 }
 
 fn handle_benchmark(
-    control_session: &ControlSession,
+    control_session: &AdminSession,
     message: Message,
 ) -> Result<JoinHandle<()>, Error> {
     let miner = Arc::clone(&control_session.miner);
@@ -192,13 +210,13 @@ fn handle_benchmark(
     }))
 }
 
-async fn handle_priority_fee(control_session: &ControlSession) {
+async fn handle_priority_fee(control_session: &AdminSession) {
     let priority_fee = get_latest_priority_fee().await.unwrap_or([0, 0, 0]);
 
     control_session.ws.send("priority_fee", priority_fee);
 }
 
-async fn handle_network(control_session: &ControlSession) {
+async fn handle_network(control_session: &AdminSession) {
     let rpc = control_session.miner.rpc_client.url();
     let priority_fee = control_session.miner.priority_fee.clone();
 
@@ -208,15 +226,15 @@ async fn handle_network(control_session: &ControlSession) {
     );
 }
 
-struct Controller {
+struct Daemon {
     miner: Arc<Miner>,
     tasks: Arc<Mutex<Tasks>>,
     pool: Arc<Mutex<Pool>>,
 }
 
 #[async_trait]
-impl ezsockets::ServerExt for Controller {
-    type Session = ControlSession;
+impl ezsockets::ServerExt for Daemon {
+    type Session = AdminSession;
     type Call = ();
 
     async fn on_connect(
@@ -225,16 +243,20 @@ impl ezsockets::ServerExt for Controller {
         request: Request,
         address: SocketAddr,
     ) -> Result<Session, Option<CloseFrame>> {
-        let id = rand::random();
-        let addr = format!("{}:{}", address.ip(), address.port());
+        let addr = address.to_string();
         let uri = request.uri();
 
-        if uri.path() != "/pool" {
-            tracing::info!("{} connected to pool", addr);
+        if uri.path().eq("/pool") {
+            tracing::info!("Slave {} connected", addr);
 
+            let id = SessionID {
+                origin: SessionOrigin::Slave,
+                address,
+            };
             let session = Session::create(
                 |ws| SlaveSession {
                     id,
+                    addr: addr.clone(),
                     ws: Arc::new(ws),
                     pool: Arc::clone(&self.pool),
                 },
@@ -245,14 +267,21 @@ impl ezsockets::ServerExt for Controller {
                 .unwrap_or("1".to_string())
                 .parse::<u64>()
                 .unwrap();
-            self.pool.lock().await.add_slave(session.clone(), threads);
+            self.pool
+                .lock()
+                .await
+                .add_slave(addr, session.clone(), threads);
 
             Ok(session)
         } else {
-            tracing::info!("{} connected to control", addr);
+            tracing::info!("Admin connected {}", addr);
 
+            let id = SessionID {
+                origin: SessionOrigin::Admin,
+                address,
+            };
             let session = Session::create(
-                |ws| ControlSession {
+                |ws| AdminSession {
                     id,
                     ws: Arc::new(ws),
                     miner: Arc::clone(&self.miner),
@@ -276,9 +305,19 @@ impl ezsockets::ServerExt for Controller {
 
     async fn on_disconnect(
         &mut self,
-        _id: <Self::Session as ezsockets::SessionExt>::ID,
+        id: <Self::Session as ezsockets::SessionExt>::ID,
         _reason: Result<Option<CloseFrame>, Error>,
     ) -> Result<(), Error> {
+        match id.origin {
+            SessionOrigin::Admin => {
+                tracing::info!("Admin disconnected {}", id.address);
+            }
+            SessionOrigin::Slave => {
+                tracing::info!("Slave disconnected {}", id.address);
+                self.pool.lock().await.remove_slave(id.address.to_string());
+            }
+        }
+
         Ok(())
     }
 
@@ -299,7 +338,7 @@ pub struct Tasks {
     benchmark: Option<JoinHandle<()>>,
 }
 
-pub struct ControlSession {
+pub struct AdminSession {
     id: SessionID,
     ws: Arc<Session>,
     miner: Arc<Miner>,
@@ -307,7 +346,7 @@ pub struct ControlSession {
 }
 
 #[async_trait]
-impl ezsockets::SessionExt for ControlSession {
+impl ezsockets::SessionExt for AdminSession {
     type ID = SessionID;
     type Call = ();
 
@@ -319,9 +358,6 @@ impl ezsockets::SessionExt for ControlSession {
         let message = serde_json::from_str::<Message>(&text)?;
 
         match message.event.as_str() {
-            "ping" => {
-                self.ws.send("pong", "");
-            }
             "mine" => {
                 let mut tasks = self.tasks.lock().await;
                 if tasks.mine.is_some() {
@@ -376,7 +412,6 @@ impl ezsockets::SessionExt for ControlSession {
             "network" => {
                 handle_network(self).await;
             }
-            "register" => {}
             _ => {}
         }
 
@@ -413,7 +448,7 @@ pub async fn run_daemon(args: crate::DaemonArgs, miner: Arc<Miner>) {
     let address = format!("{}:{}", args.host, args.port);
     tracing::info!("Listening on ws://{}", address);
 
-    let  pool = Arc::new(Mutex::new(Pool::new()));
+    let pool = Arc::new(Mutex::new(Pool::new()));
 
     if args.pool {
         let miner_clone = Arc::clone(&miner);
@@ -423,7 +458,7 @@ pub async fn run_daemon(args: crate::DaemonArgs, miner: Arc<Miner>) {
         });
     }
 
-    let (server, _) = Server::create(|_| Controller {
+    let (server, _) = Server::create(|_| Daemon {
         miner,
         tasks: Arc::new(Mutex::new(Tasks {
             mine: None,

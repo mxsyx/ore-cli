@@ -25,7 +25,7 @@ impl Miner {
                 amount_u64_to_string(reward_rate)
             );
         }
-        println!("{}", s);
+        tracing::info!("{}", s);
 
         reward_rates
     }

@@ -16,7 +16,7 @@ impl Miner {
             if let Ok(address) = Pubkey::from_str(&address) {
                 address
             } else {
-                println!("Invalid address: {:?}", address);
+                tracing::info!("Invalid address: {:?}", address);
                 return ("0".to_string(), "0".to_string());
             }
         } else {
@@ -36,7 +36,7 @@ impl Miner {
         } else {
             "0".to_string()
         };
-        println!(
+        tracing::info!(
             "Balance: {} ORE\nStake: {} ORE",
             token_balance,
             amount_u64_to_string(proof.balance)

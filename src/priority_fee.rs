@@ -77,6 +77,6 @@ pub async fn get_priority_fee(priority_fee: &PriorityFee) -> u64 {
     if fee > priority_fee.max {
         fee = priority_fee.max;
     }
-    println!("Priority fee: {}", fee);
+    tracing::info!("Priority fee: {}", fee);
     fee
 }

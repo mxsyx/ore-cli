@@ -68,14 +68,14 @@ pub fn amount_f64_to_u64_v1(amount: f64) -> u64 {
 }
 
 pub fn ask_confirm(question: &str) -> bool {
-    println!("{}", question);
+    tracing::info!("{}", question);
     loop {
         let mut input = [0];
         let _ = std::io::stdin().read(&mut input);
         match input[0] as char {
             'y' | 'Y' => return true,
             'n' | 'N' => return false,
-            _ => println!("y/n only please."),
+            _ => tracing::info!("y/n only please."),
         }
     }
 }

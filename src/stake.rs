@@ -22,7 +22,7 @@ impl Miner {
 
         // Get token account
         let Ok(Some(token_account)) = self.rpc_client.get_token_account(&sender).await else {
-            println!("Failed to fetch token account");
+            tracing::info!("Failed to fetch token account");
             return (0, None);
         };
 

@@ -74,7 +74,7 @@ impl Miner {
         //     return;
         // }
 
-        println!("\nStake balance: {} ORE", amount);
+        tracing::info!("\nStake balance: {} ORE", amount);
 
         // Send and confirm
         ixs.push(ore_api::instruction::claim(pubkey, beneficiary, amount));

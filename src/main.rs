@@ -137,14 +137,6 @@ struct Args {
     )]
     priority_fee_level: PriorityFeeLevel,
 
-    #[arg(
-        long,
-        value_name = "DAEMON_URL",
-        help = "URL of the daemon to connect to",
-        global = true
-    )]
-    daemon_url: Option<String>,
-
     #[command(subcommand)]
     command: Commands,
 }
@@ -167,7 +159,7 @@ fn main() {
     // Load the config file from custom path, the default path, or use default config values
     let cli_config = if let Some(config_file) = &args.config_file {
         solana_cli_config::Config::load(config_file).unwrap_or_else(|_| {
-            eprintln!("error: Could not find config file `{}`", config_file);
+            tracing::info!("error: Could not find config file `{}`", config_file);
             std::process::exit(1);
         })
     } else if let Some(config_file) = &*solana_cli_config::CONFIG_FILE {

@@ -93,16 +93,15 @@ impl Miner {
         self.open().await;
 
         loop {
-            let mut pool = pool.lock().await;
+            let mut pool_mutex = pool.lock().await;
 
             let proof = self.get_proof(&signer).await;
             let config = get_config(&self.rpc_client).await;
 
-            pool.challenge = proof.challenge;
-            let best_solution = pool.best_solution.clone();
+            pool_mutex.challenge = proof.challenge;
 
-            for (_, slave) in pool.slaves.iter() {
-                tracing::info!("Send task to {}", slave.session.id);
+            for (_, slave) in pool_mutex.slaves.iter() {
+                tracing::info!("Send task to {}", slave.session.id.address.to_string());
 
                 slave.session.send(
                     "mine",
@@ -115,10 +114,10 @@ impl Miner {
                 )
             }
 
-            drop(pool);
+            drop(pool_mutex);
             tokio::time::sleep(Duration::from_secs(60)).await;
 
-            if let Some(solution) = best_solution {
+            if let Some(solution) = pool.lock().await.best_solution {
                 self.build_and_send_tx(&signer, &config, solution).await;
                 tracing::info!(
                     "Found solution, best difficulty {}",
@@ -262,7 +261,7 @@ impl Miner {
         // Check num threads
         let num_cores = num_cpus::get() as u64;
         if threads.gt(&num_cores) {
-            println!(
+            tracing::info!(
                 "{} Number of threads ({}) exceeds available cores ({})",
                 "WARNING".bold().yellow(),
                 threads,

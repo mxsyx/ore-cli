@@ -15,7 +15,7 @@ impl Miner {
             match Bus::try_from_bytes(&data) {
                 Ok(bus) => {
                     let rewards = (bus.rewards as f64) / 10f64.powf(TOKEN_DECIMALS as f64);
-                    println!("Bus {}: {:} ORE", bus.id, rewards);
+                    tracing::info!("Bus {}: {:} ORE", bus.id, rewards);
                     busses.push(serde_json::json!({ "id": bus.id, "rewards": rewards }));
                 }
                 Err(_) => {}

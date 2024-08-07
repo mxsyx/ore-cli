@@ -197,11 +197,11 @@ impl Miner {
         //     match sim_res {
         //         Ok(sim_res) => {
         //             if let Some(err) = sim_res.value.err {
-        //                 println!("Simulaton error: {:?}", err);
+        //                 tracing::info!("Simulaton error: {:?}", err);
         //                 sim_attempts += 1;
         //             } else if let Some(units_consumed) = sim_res.value.units_consumed {
         //                 if dynamic_cus {
-        //                     println!("Dynamic CUs: {:?}", units_consumed);
+        //                     tracing::info!("Dynamic CUs: {:?}", units_consumed);
         //                     let cu_budget_ix = ComputeBudgetInstruction::set_compute_unit_limit(
         //                         units_consumed as u32 + 1000,
         //                     );
@@ -216,7 +216,7 @@ impl Miner {
         //             }
         //         }
         //         Err(err) => {
-        //             println!("Simulaton error: {:?}", err);
+        //             tracing::info!("Simulaton error: {:?}", err);
         //             sim_attempts += 1;
         //         }
         //     }
