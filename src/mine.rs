@@ -28,7 +28,7 @@ use tokio::sync::mpsc::Sender;
 
 use crate::{
     args::MineArgs,
-    daemon::{Message, SendTrait},
+    daemon::{build_message, Message, SendTrait},
     pool::Pool,
     send_and_confirm::ComputeBudget,
     utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
@@ -56,12 +56,10 @@ impl Miner {
 
             // Push new task event
             if let Some(ref tx) = tx {
-                tx.send(Message {
-                    event: "new_task".to_string(),
-                    payload: json!({
-                        "cutoffTime": cutoff_time,
-                    }),
-                })
+                tx.send(build_message(
+                    "new_task",
+                    &json!({"cutoffTime": cutoff_time}),
+                ))
                 .await
                 .unwrap();
             }
@@ -78,18 +76,23 @@ impl Miner {
 
             let signature = self.build_and_send_tx(&signer, &config, solution).await;
 
-            // Write and push mine record
-            if let Some(signature) = signature {
-                let reward = self.reward(difficulty).await;
-                let value = self.records.insert(signature, reward, difficulty);
+            match signature {
+                Ok(signature) => {
+                    let reward = self.reward(difficulty).await;
+                    let value = self.records.insert(signature, reward, difficulty);
 
-                if let Some(ref tx) = tx {
-                    tx.send(Message {
-                        event: "task_completed".to_string(),
-                        payload: serde_json::to_value(value).unwrap(),
-                    })
-                    .await
-                    .unwrap();
+                    if let Some(ref tx) = tx {
+                        tx.send(build_message("task_completed", &value))
+                            .await
+                            .unwrap();
+                    }
+                }
+                Err(e) => {
+                    if let Some(ref tx) = tx {
+                        tx.send(build_message("error", &e.to_string()))
+                            .await
+                            .unwrap();
+                    }
                 }
             }
         }
@@ -120,16 +123,15 @@ impl Miner {
                 u64::MAX
             };
 
-            // Push new slave task event
-            tx.send(Message {
-                event: "new_slave_task".to_string(),
-                payload: json!({
+            tx.send(build_message(
+                "new_slave_task",
+                &json!({
                     "challenge": hex::encode(proof.challenge),
                     "totalThreads": sum_threads,
                     "perUnits": per_units,
-                    "minDifficulty": config.min_difficulty,
+                    "minDifficulty": config.min_difficulty
                 }),
-            })
+            ))
             .await
             .unwrap();
 
@@ -163,18 +165,22 @@ impl Miner {
                     solution.to_hash().difficulty()
                 );
 
-                // Write and push mine record
-                if let Some(signature) = signature {
-                    let difficulty = solution.to_hash().difficulty();
-                    let reward = self.reward(difficulty).await;
-                    let value = self.records.insert(signature, reward, difficulty);
+                match signature {
+                    // Write and push mine record
+                    Ok(signature) => {
+                        let difficulty = solution.to_hash().difficulty();
+                        let reward = self.reward(difficulty).await;
+                        let value = self.records.insert(signature, reward, difficulty);
 
-                    tx.send(Message {
-                        event: "slave_task_completed".to_string(),
-                        payload: serde_json::to_value(value).unwrap(),
-                    })
-                    .await
-                    .unwrap();
+                        tx.send(build_message("slave_task_completed", &value))
+                            .await
+                            .unwrap();
+                    }
+                    Err(e) => {
+                        tx.send(build_message("error", &e.to_string()))
+                            .await
+                            .unwrap();
+                    }
                 }
             }
         }
@@ -193,7 +199,7 @@ impl Miner {
         signer: &Keypair,
         config: &Config,
         solution: Solution,
-    ) -> Option<Signature> {
+    ) -> solana_client::client_error::Result<Signature> {
         // Submit most difficult hash
         let mut compute_budget = 500_000;
         let mut ixs = vec![ore_api::instruction::auth(proof_pubkey(signer.pubkey()))];
@@ -218,7 +224,6 @@ impl Miner {
 
         self.send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
             .await
-            .ok()
     }
 
     fn find_hash_par(

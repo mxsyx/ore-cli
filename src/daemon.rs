@@ -232,6 +232,7 @@ struct Daemon {
     pool: Arc<Mutex<Pool>>,
     admins: Arc<Mutex<Vec<Admin>>>,
     tx: Arc<Sender<Message>>,
+    args: crate::DaemonArgs,
 }
 
 #[async_trait]
@@ -272,11 +273,18 @@ impl ezsockets::ServerExt for Daemon {
             self.pool
                 .lock()
                 .await
-                .add_slave(addr, session.clone(), threads);
+                .add_slave(addr.clone(), session.clone(), threads);
+            self.tx
+                .send(build_message(
+                    "slave_connected",
+                    &json!({ "address": addr, "threads": threads }),
+                ))
+                .await
+                .unwrap();
 
             Ok(session)
         } else {
-            tracing::info!("Admin connected {}", addr);
+            tracing::info!("Admin {} connected", addr);
 
             let id = SessionID {
                 origin: SessionOrigin::Admin,
@@ -303,6 +311,7 @@ impl ezsockets::ServerExt for Daemon {
                 "ready",
                 json!({
                     "status": if task.mine.is_some() { "mining" } else { "stopped" },
+                    "isPool": self.args.pool
                 }),
             );
 
@@ -317,11 +326,18 @@ impl ezsockets::ServerExt for Daemon {
     ) -> Result<(), Error> {
         match id.origin {
             SessionOrigin::Admin => {
-                tracing::info!("Admin disconnected {}", id.address);
+                tracing::info!("Admin {} disconnected", id.address);
             }
             SessionOrigin::Slave => {
-                tracing::info!("Slave disconnected {}", id.address);
+                tracing::info!("Slave {} disconnected", id.address);
                 self.pool.lock().await.remove_slave(id.address.to_string());
+                self.tx
+                    .send(build_message(
+                        "slave_disconnected",
+                        &json!({ "address": id.address.to_string() }),
+                    ))
+                    .await
+                    .unwrap();
             }
         }
 
@@ -377,7 +393,7 @@ impl ezsockets::SessionExt for AdminSession {
                 let mut tasks = self.tasks.lock().await;
                 if let Some(task) = tasks.mine.take() {
                     task.abort();
-                    self.ws.send("mine_stopped", "");
+                    self.tx.send(build_message("task_completed", &())).await?;
                 }
             }
             "balance" => {
@@ -435,6 +451,13 @@ impl ezsockets::SessionExt for AdminSession {
     }
 }
 
+pub fn build_message<T: Serialize>(event: &str, payload: &T) -> Message {
+    Message {
+        event: event.to_string(),
+        payload: serde_json::to_value(payload).unwrap(),
+    }
+}
+
 pub trait SendTrait {
     fn send<T: Serialize>(&self, event: &str, payload: T);
 }
@@ -442,10 +465,7 @@ pub trait SendTrait {
 impl SendTrait for Session {
     fn send<T: Serialize>(&self, event: &str, payload: T) {
         if self.alive() {
-            let message = Message {
-                event: event.to_string(),
-                payload: serde_json::to_value(payload).unwrap(),
-            };
+            let message = build_message(event, &payload);
             self.text(serde_json::to_string(&message).unwrap()).unwrap();
         }
     }
@@ -479,6 +499,7 @@ pub async fn run_daemon(args: crate::DaemonArgs, miner: Arc<Miner>) {
         pool,
         admins: Arc::clone(&admins),
         tx: Arc::clone(&tx),
+        args,
     });
 
     tokio::spawn(async move {
