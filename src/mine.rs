@@ -24,10 +24,11 @@ use solana_sdk::{
 
 #[cfg(feature = "fee")]
 use solana_sdk::system_instruction;
+use tokio::sync::mpsc::Sender;
 
 use crate::{
     args::MineArgs,
-    daemon::{SendTrait, Session},
+    daemon::{Message, SendTrait},
     pool::Pool,
     send_and_confirm::ComputeBudget,
     utils::{amount_u64_to_string, get_clock, get_config, get_proof_with_authority, proof_pubkey},
@@ -38,7 +39,7 @@ use crate::{
 use crate::pool::{Pool, BASE_FEE_RATE};
 
 impl Miner {
-    pub async fn mine(&self, args: MineArgs, ws: Option<Arc<Session>>) {
+    pub async fn mine(&self, args: MineArgs, tx: Option<Arc<Sender<Message>>>) {
         // Register, if needed.
         let signer = self.signer();
         self.open().await;
@@ -54,13 +55,15 @@ impl Miner {
             let cutoff_time = self.get_cutoff(proof, args.buffer_time).await;
 
             // Push new task event
-            if let Some(ws) = ws.clone() {
-                ws.send(
-                    "new_task",
-                    json!({
+            if let Some(ref tx) = tx {
+                tx.send(Message {
+                    event: "new_task".to_string(),
+                    payload: json!({
                         "cutoffTime": cutoff_time,
                     }),
-                );
+                })
+                .await
+                .unwrap();
             }
 
             // Run drillx
@@ -80,14 +83,19 @@ impl Miner {
                 let reward = self.reward(difficulty).await;
                 let value = self.records.insert(signature, reward, difficulty);
 
-                if let Some(ws) = ws.clone() {
-                    ws.send("task_completed", value);
+                if let Some(ref tx) = tx {
+                    tx.send(Message {
+                        event: "task_completed".to_string(),
+                        payload: serde_json::to_value(value).unwrap(),
+                    })
+                    .await
+                    .unwrap();
                 }
             }
         }
     }
 
-    pub async fn mine_as_pool(&self, pool: Arc<Mutex<Pool>>) {
+    pub async fn mine_as_pool(&self, pool: Arc<Mutex<Pool>>, tx: Arc<Sender<Message>>) {
         // Register, if needed.
         let signer = self.signer();
         self.open().await;
@@ -100,29 +108,74 @@ impl Miner {
 
             pool_mutex.challenge = proof.challenge;
 
+            let mut sum_threads = 0;
+            for (_, slave) in pool_mutex.slaves.iter() {
+                sum_threads += slave.threads;
+            }
+            tracing::info!("Total threads: {}", sum_threads);
+
+            let per_units = if sum_threads.gt(&0u64) {
+                u64::MAX.saturating_div(sum_threads)
+            } else {
+                u64::MAX
+            };
+
+            // Push new slave task event
+            tx.send(Message {
+                event: "new_slave_task".to_string(),
+                payload: json!({
+                    "challenge": hex::encode(proof.challenge),
+                    "totalThreads": sum_threads,
+                    "perUnits": per_units,
+                    "minDifficulty": config.min_difficulty,
+                }),
+            })
+            .await
+            .unwrap();
+
+            let mut nonce_start: u64 = 0;
             for (_, slave) in pool_mutex.slaves.iter() {
                 tracing::info!("Send task to {}", slave.session.id.address.to_string());
 
+                let nonce_end = nonce_start.saturating_add(slave.threads.saturating_mul(per_units));
                 slave.session.send(
                     "mine",
                     json!({
                         "challenge": hex::encode(proof.challenge),
                         "min_difficulty": config.min_difficulty,
-                        "nonce_start": 0.to_string(),
-                        "nonce_end": u64::MAX.to_string(),
+                        "nonce_start": nonce_start.to_string(),
+                        "nonce_end": nonce_end.to_string(),
                     }),
-                )
+                );
+                nonce_start = nonce_end;
             }
 
             drop(pool_mutex);
             tokio::time::sleep(Duration::from_secs(60)).await;
 
-            if let Some(solution) = pool.lock().await.best_solution {
-                self.build_and_send_tx(&signer, &config, solution).await;
+            let mut pool_mutex = pool.lock().await;
+            if let Some(solution) = pool_mutex.best_solution {
+                pool_mutex.best_solution = None;
+                pool_mutex.best_difficulty = 0;
+                let signature = self.build_and_send_tx(&signer, &config, solution).await;
                 tracing::info!(
                     "Found solution, best difficulty {}",
                     solution.to_hash().difficulty()
                 );
+
+                // Write and push mine record
+                if let Some(signature) = signature {
+                    let difficulty = solution.to_hash().difficulty();
+                    let reward = self.reward(difficulty).await;
+                    let value = self.records.insert(signature, reward, difficulty);
+
+                    tx.send(Message {
+                        event: "slave_task_completed".to_string(),
+                        payload: serde_json::to_value(value).unwrap(),
+                    })
+                    .await
+                    .unwrap();
+                }
             }
         }
     }
@@ -130,10 +183,7 @@ impl Miner {
     // Fetch proof
     pub async fn get_proof(&self, signer: &Keypair) -> Proof {
         let proof = get_proof_with_authority(&self.rpc_client, signer.pubkey()).await;
-        tracing::info!(
-            "Stake balance: {} ORE",
-            amount_u64_to_string(proof.balance)
-        );
+        tracing::info!("Stake balance: {} ORE", amount_u64_to_string(proof.balance));
 
         proof
     }
