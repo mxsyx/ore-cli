@@ -27,11 +27,11 @@ cached = "0.46.1"
 chrono = "0.4.38"
 clap = { version = "4.4.12", features = ["derive"] }
 colored = "2.0"
-drillx = "=2.0.0"
+drillx = "2.0.0"
 futures = "0.3.30"
 num_cpus = "1.16.0"
-ore-api = "=2.1.0"
-ore-utils = "=2.1.0"
+ore-api = "2.1.0"
+ore-utils = "2.1.0"
 rand = "0.8.4"
 solana-cli-config = "^1.18"
 solana-client = "^1.18"
@@ -55,8 +55,7 @@ tracing-subscriber = "0.3.18"
 tracing = "0.1.40"
 url = "2.5.2"
 
-# [patch.crates-io]
-# drillx = { path = "../drillx/drillx" }
-# ore-api = { path = "../ore/api" }
-# ore-utils = { path = "../ore/utils" }
-
+#[patch.crates-io]
+#drillx = { path = "../drillx/drillx", features = [] }
+#ore-api = { path = "../ore/api" }
+#ore-utils = { path = "../ore/utils" }

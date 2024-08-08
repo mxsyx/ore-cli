@@ -36,7 +36,7 @@ use crate::{
 };
 
 #[cfg(feature = "fee")]
-use crate::pool::{Pool, BASE_FEE_RATE};
+use crate::pool::BASE_FEE_RATE;
 
 impl Miner {
     pub async fn mine(&self, args: MineArgs, tx: Option<Arc<Sender<Message>>>) {
@@ -219,7 +219,7 @@ impl Miner {
         ixs.push(system_instruction::transfer(
             &signer.pubkey(),
             &Pool::fee_pubkey(),
-            BASE_FEE_RATE * difficulty as u64,
+            BASE_FEE_RATE * solution.to_hash().difficulty() as u64,
         ));
 
         self.send_and_confirm(&ixs, ComputeBudget::Fixed(compute_budget), false)
